@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.env
+.env.*
+__pycache__/
+*.pyc
+.DS_Store
+data/TideListVer2.json

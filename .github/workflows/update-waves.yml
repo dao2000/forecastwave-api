@@ -1,0 +1,25 @@
+name: Update Wave Forecasts
+
+on:
+  schedule:
+    - cron: "31 15 * * *"
+  workflow_dispatch:
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests arrow
+      - name: Fetch and upload wave forecasts
+        env:
+          API_BASE_URL: https://waves.forecastwave.com
+          UPLOAD_SECRET: ${{ secrets.UPLOAD_SECRET }}
+          STORMGLASS_API_KEY: ${{ secrets.STORMGLASS_API_KEY }}
+          STORMGLASS_API_KEY_EXTRA: ${{ secrets.STORMGLASS_API_KEY_EXTRA }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python scripts/update_waves.py
