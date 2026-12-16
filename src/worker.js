@@ -1,4 +1,4 @@
-const ALLOWED_DATASETS = new Set(["tides", "tides2", "tides3", "waves", "currency"]);
+const ALLOWED_DATASETS = new Set(["tides", "tides2", "tides3", "waves", "waves_om", "currency"]);
 const KV_CACHE_TTL = 300;
 
 async function verifySecret(provided, expected) {
@@ -208,18 +208,20 @@ export default {
         return await handleGetDataset(request, env, path.slice("/_dataset/".length));
       }
 
-      const wavesKeyMatch = path.match(/^\/waves_key\/(.+)$/);
+      const wavesKeyMatch = path.match(/^\/(waves_key|waves_om_key)\/(.+)$/);
       if (wavesKeyMatch) {
+        const [, route, rawPoint] = wavesKeyMatch;
         const providedKey = request.headers.get("Key");
         if (!(await verifySecret(providedKey, env.HEADER_API_KEY))) {
           return jsonResponse({ Error: "Key  incorrect" }, 403);
         }
-        const point = safeDecode(wavesKeyMatch[1]);
+        const point = safeDecode(rawPoint);
         if (!point) return jsonResponse({ Error: "Invalid spot encoding" }, 400);
-        return await handleSpotLookup(env, "waves", point, true);
+        const kvKey = route === "waves_om_key" ? "waves_om" : "waves";
+        return await handleSpotLookup(env, kvKey, point, true);
       }
 
-      const keyRouteMatch = path.match(/^\/(tides|tides2|tides3|waves1)\/(\d+)-(.+)$/);
+      const keyRouteMatch = path.match(/^\/(tides|tides2|tides3|waves1|waves_om)\/(\d+)-(.+)$/);
       if (keyRouteMatch) {
         const [, route, providedKey, rawPoint] = keyRouteMatch;
         if (!(await verifySecret(providedKey, env.URL_API_KEY))) {
@@ -228,7 +230,8 @@ export default {
         const point = safeDecode(rawPoint);
         if (!point) return jsonResponse({ Error: "Invalid spot encoding" }, 400);
         const kvKey = route === "waves1" ? "waves" : route;
-        return await handleSpotLookup(env, kvKey, point, route === "waves1");
+        const unwrapDays = route === "waves1" || route === "waves_om";
+        return await handleSpotLookup(env, kvKey, point, unwrapDays);
       }
 
       const currencyMatch = path.match(/^\/currency\/(\d+)-([^-]+)-([^-]+)$/);

@@ -5,13 +5,15 @@ Serverless-замена Django-бэкенда `dao2000.pythonanywhere.com` на 
 ## Архитектура
 
 - **API:** `src/worker.js` развёрнут как Cloudflare Worker `forecastwave-api` на домене `https://waves.forecastwave.com`.
-- **Хранилище:** Cloudflare KV namespace `SURF_DATA` (`4b3230b39f634504b37a5aecb45de997`) с ключами `waves`, `tides`, `tides2`, `tides3`, `currency`.
-- **Кроны:** 3 workflow в `.github/workflows/` запускаются по расписанию и загружают свежие JSON через `PUT https://waves.forecastwave.com/_upload/<dataset>`.
+- **Хранилище:** Cloudflare KV namespace `SURF_DATA` (`4b3230b39f634504b37a5aecb45de997`) с ключами `waves`, `waves_om`, `tides`, `tides2`, `tides3`, `currency`.
+- **Кроны:** 4 workflow в `.github/workflows/` запускаются по расписанию и загружают свежие JSON через `PUT https://waves.forecastwave.com/_upload/<dataset>`.
 
 ## Эндпоинты (100% совместимы со старым API)
 
-- `GET /waves_key/<spot>` (заголовок `Key`)
-- `GET /waves1/<key>-<spot>`
+- `GET /waves_key/<spot>` (заголовок `Key`, Stormglass)
+- `GET /waves1/<key>-<spot>` (Stormglass)
+- `GET /waves_om_key/<spot>` (заголовок `Key`, Open-Meteo — все 12 спотов, без API-ключа, формат 1-в-1 как Stormglass)
+- `GET /waves_om/<key>-<spot>` (Open-Meteo — все 12 спотов, формат 1-в-1 как `/waves1/`)
 - `GET /tides/<key>-<spot>`
 - `GET /tides2/<key>-<spot>`
 - `GET /tides3/<key>-<spot>`

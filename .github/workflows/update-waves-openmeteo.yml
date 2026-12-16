@@ -1,0 +1,23 @@
+name: Update Wave Forecasts (Open-Meteo)
+
+on:
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Fetch Open-Meteo waves & wind and upload to KV
+        env:
+          API_BASE_URL: https://waves.forecastwave.com
+          UPLOAD_SECRET: ${{ secrets.UPLOAD_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python scripts/update_waves_openmeteo.py
