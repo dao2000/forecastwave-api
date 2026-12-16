@@ -61,24 +61,35 @@ def _single(val):
     return {"noaa": v}
 
 
+def _get_json_with_retry(url: str, params: dict, attempts: int = 3) -> dict:
+    last_exc = None
+    for attempt in range(1, attempts + 1):
+        try:
+            resp = requests.get(url, params=params, timeout=30)
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as exc:
+            last_exc = exc
+            if attempt < attempts:
+                time.sleep(2 * attempt)
+    raise last_exc
+
+
 def fetch_openmeteo_spot(lat: float, lng: float) -> dict:
-    marine_resp = requests.get(
+    marine = _get_json_with_retry(
         MARINE_URL,
-        params={
+        {
             "latitude": lat,
             "longitude": lng,
             "hourly": MARINE_HOURLY,
             "forecast_days": 8,
             "timezone": "UTC",
         },
-        timeout=30,
-    )
-    marine_resp.raise_for_status()
-    marine = marine_resp.json().get("hourly", {})
+    ).get("hourly", {})
 
-    weather_resp = requests.get(
+    weather = _get_json_with_retry(
         WEATHER_URL,
-        params={
+        {
             "latitude": lat,
             "longitude": lng,
             "hourly": WEATHER_HOURLY,
@@ -86,10 +97,7 @@ def fetch_openmeteo_spot(lat: float, lng: float) -> dict:
             "forecast_days": 8,
             "timezone": "UTC",
         },
-        timeout=30,
-    )
-    weather_resp.raise_for_status()
-    weather = weather_resp.json().get("hourly", {})
+    ).get("hourly", {})
 
     m_times = marine.get("time", [])
     if not m_times:
