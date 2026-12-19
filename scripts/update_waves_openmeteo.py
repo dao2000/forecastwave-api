@@ -6,7 +6,7 @@ from pathlib import Path
 
 import requests
 
-from common import notify_telegram, upload_dataset
+from common import fetch_dataset, notify_telegram, upload_dataset
 
 ROOT = Path(__file__).resolve().parent.parent
 SPOTS_CSV = ROOT / "data" / "wavespots.csv"
@@ -49,19 +49,15 @@ def _num(val):
 
 def _pair(val):
     v = _num(val)
-    if v is None:
-        return None
-    return {"meteo": v, "noaa": v}
+    return {"meteo": v, "noaa": v} if v is not None else None
 
 
 def _single(val):
     v = _num(val)
-    if v is None:
-        return None
-    return {"noaa": v}
+    return {"noaa": v} if v is not None else None
 
 
-def _get_json_with_retry(url: str, params: dict, attempts: int = 3) -> dict:
+def _get_json_with_retry(url: str, params: dict, attempts: int = 3):
     last_exc = None
     for attempt in range(1, attempts + 1):
         try:
@@ -75,38 +71,15 @@ def _get_json_with_retry(url: str, params: dict, attempts: int = 3) -> dict:
     raise last_exc
 
 
-def fetch_openmeteo_spot(lat: float, lng: float) -> dict:
-    marine = _get_json_with_retry(
-        MARINE_URL,
-        {
-            "latitude": lat,
-            "longitude": lng,
-            "hourly": MARINE_HOURLY,
-            "forecast_days": 8,
-            "timezone": "UTC",
-        },
-    ).get("hourly", {})
-
-    weather = _get_json_with_retry(
-        WEATHER_URL,
-        {
-            "latitude": lat,
-            "longitude": lng,
-            "hourly": WEATHER_HOURLY,
-            "wind_speed_unit": "ms",
-            "forecast_days": 8,
-            "timezone": "UTC",
-        },
-    ).get("hourly", {})
-
-    m_times = marine.get("time", [])
+def _build_spot_payload(lat: float, lng: float, marine_hourly: dict, weather_hourly: dict) -> dict:
+    m_times = marine_hourly.get("time", [])
     if not m_times:
         raise RuntimeError("Open-Meteo Marine returned empty time array")
 
     wind_by_time = {}
-    w_times = weather.get("time", [])
-    w_speeds = weather.get("wind_speed_10m", [])
-    w_dirs = weather.get("wind_direction_10m", [])
+    w_times = weather_hourly.get("time", [])
+    w_speeds = weather_hourly.get("wind_speed_10m", [])
+    w_dirs = weather_hourly.get("wind_direction_10m", [])
     for idx, t in enumerate(w_times):
         wind_by_time[t] = (
             w_speeds[idx] if idx < len(w_speeds) else None,
@@ -120,15 +93,15 @@ def fetch_openmeteo_spot(lat: float, lng: float) -> dict:
 
         entry = {"time": iso_time}
         mapping = [
-            ("waveHeight", _pair(marine.get("wave_height", [None])[idx])),
-            ("wavePeriod", _pair(marine.get("wave_period", [None])[idx])),
-            ("waveDirection", _pair(marine.get("wave_direction", [None])[idx])),
-            ("swellHeight", _pair(marine.get("swell_wave_height", [None])[idx])),
-            ("swellPeriod", _pair(marine.get("swell_wave_period", [None])[idx])),
-            ("swellDirection", _pair(marine.get("swell_wave_direction", [None])[idx])),
-            ("secondarySwellHeight", _single(marine.get("secondary_swell_wave_height", [None])[idx])),
-            ("secondarySwellPeriod", _single(marine.get("secondary_swell_wave_period", [None])[idx])),
-            ("secondarySwellDirection", _single(marine.get("secondary_swell_wave_direction", [None])[idx])),
+            ("waveHeight", _pair(marine_hourly.get("wave_height", [None])[idx])),
+            ("wavePeriod", _pair(marine_hourly.get("wave_period", [None])[idx])),
+            ("waveDirection", _pair(marine_hourly.get("wave_direction", [None])[idx])),
+            ("swellHeight", _pair(marine_hourly.get("swell_wave_height", [None])[idx])),
+            ("swellPeriod", _pair(marine_hourly.get("swell_wave_period", [None])[idx])),
+            ("swellDirection", _pair(marine_hourly.get("swell_wave_direction", [None])[idx])),
+            ("secondarySwellHeight", _single(marine_hourly.get("secondary_swell_wave_height", [None])[idx])),
+            ("secondarySwellPeriod", _single(marine_hourly.get("secondary_swell_wave_period", [None])[idx])),
+            ("secondarySwellDirection", _single(marine_hourly.get("secondary_swell_wave_direction", [None])[idx])),
             ("windSpeed", _single(w_speed)),
             ("windDirection", _single(w_dir)),
         ]
@@ -136,7 +109,6 @@ def fetch_openmeteo_spot(lat: float, lng: float) -> dict:
             if val is not None:
                 entry[key] = val
 
-        # Keep only hours that have actual wave data
         if "waveHeight" in entry:
             hours.append(entry)
 
@@ -158,28 +130,71 @@ def fetch_openmeteo_spot(lat: float, lng: float) -> dict:
 
 
 def main() -> None:
-    wave_list = []
-    errors = []
-
     with SPOTS_CSV.open("r", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
 
-    for row in rows:
+    lats = ",".join(row["lat"].strip() for row in rows)
+    lngs = ",".join(row["lng"].strip() for row in rows)
+
+    print(f"Batch-fetching Open-Meteo Marine & Weather for {len(rows)} spots...")
+    marine_batch = _get_json_with_retry(
+        MARINE_URL,
+        {
+            "latitude": lats,
+            "longitude": lngs,
+            "hourly": MARINE_HOURLY,
+            "forecast_days": 8,
+            "timezone": "UTC",
+        },
+    )
+    weather_batch = _get_json_with_retry(
+        WEATHER_URL,
+        {
+            "latitude": lats,
+            "longitude": lngs,
+            "hourly": WEATHER_HOURLY,
+            "wind_speed_unit": "ms",
+            "forecast_days": 8,
+            "timezone": "UTC",
+        },
+    )
+
+    marine_list = marine_batch if isinstance(marine_batch, list) else [marine_batch]
+    weather_list = weather_batch if isinstance(weather_batch, list) else [weather_batch]
+
+    if len(marine_list) != len(rows) or len(weather_list) != len(rows):
+        raise RuntimeError(
+            f"Batch size mismatch: expected {len(rows)}, got marine={len(marine_list)}, weather={len(weather_list)}"
+        )
+
+    previous_by_spot = {}
+    try:
+        prev = fetch_dataset("waves_om")
+        if isinstance(prev, list):
+            previous_by_spot = {item["tide_spot"]: item for item in prev if isinstance(item, dict) and "tide_spot" in item}
+    except Exception as exc:
+        print(f"[WARN] Could not load previous waves_om for fallback: {exc}", file=sys.stderr)
+
+    wave_list = []
+    errors = []
+
+    for row, m_item, w_item in zip(rows, marine_list, weather_list):
         spot = row["location"].strip()
         lat = float(row["lat"])
         lng = float(row["lng"])
-        print(f"Fetching Open-Meteo waves for {spot} ({lat}, {lng})...")
         try:
-            data = fetch_openmeteo_spot(lat, lng)
-            wave_list.append({"tide_spot": spot, "days": data})
-            print(f"  OK {spot}: {len(data['hours'])} hours")
+            payload = _build_spot_payload(lat, lng, m_item.get("hourly", {}), w_item.get("hourly", {}))
+            wave_list.append({"tide_spot": spot, "days": payload})
+            print(f"  OK {spot}: {len(payload['hours'])} hours")
         except Exception as exc:
             errors.append(f"{spot}: {exc}")
             print(f"  ERR {spot}: {exc}", file=sys.stderr)
-        time.sleep(0.2)
+            if spot in previous_by_spot:
+                wave_list.append(previous_by_spot[spot])
+                print(f"  FALLBACK {spot}: kept previous cached entry")
 
     if not wave_list:
-        raise RuntimeError("No Open-Meteo spots fetched: " + "; ".join(errors))
+        raise RuntimeError("No Open-Meteo spots available: " + "; ".join(errors))
 
     upload_dataset("waves_om", wave_list)
 
